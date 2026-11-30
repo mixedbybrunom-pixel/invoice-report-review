@@ -22,6 +22,8 @@ interface SidebarProps {
   onOpenDrivers: () => void;
   driversOut: number;
   driversToReview: number;
+  /** Admin only: the delivery archive is behind, so a new report should be imported. */
+  archiveNeedsUpload?: boolean;
 }
 
 const GROUPS: { title: string; keys: FilterKey[] }[] = [
@@ -58,7 +60,7 @@ function NavItem(props: { active: boolean; disabled?: boolean; icon: LucideIcon;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { open, onClose, filter, counts, onFilter, masterStatus, masterCount, hasReport, fileName, onNewReport, onOpenMaster, onOpenAccountSearch, isAdmin, view, onOpenDrivers, onOpenHistory, driversOut, driversToReview } = props;
+  const { open, onClose, filter, counts, onFilter, masterStatus, masterCount, hasReport, fileName, onNewReport, onOpenMaster, onOpenAccountSearch, isAdmin, view, onOpenDrivers, onOpenHistory, driversOut, driversToReview, archiveNeedsUpload } = props;
   const byKey = Object.fromEntries(FILTERS.map((f) => [f.key, f]));
   const [collapsed, setCollapsed] = useState<string[]>(loadCollapsedGroups);
   const toggleGroup = (title: string) =>
@@ -130,7 +132,7 @@ export function Sidebar(props: SidebarProps) {
 
           <div>
             <p className="px-3 pb-1.5 text-xs font-semibold text-ink">Records</p>
-            <NavItem active={view === 'history'} icon={Database} iconClass="text-indigo-600 dark:text-indigo-400" label="Invoice history" count={0} onClick={onOpenHistory} />
+            <NavItem active={view === 'history'} icon={Database} iconClass="text-indigo-600 dark:text-indigo-400" label="Invoice history" count={0} onClick={onOpenHistory} extra={archiveNeedsUpload ? <span className="pulse-dot h-2 w-2 rounded-full bg-amber-500" title="Upload the latest delivery report to update the driver stats" aria-label="Needs a new delivery report" /> : null} />
           </div>
 
           {GROUPS.slice(1).map((group) => renderGroup(group))}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, CheckCheck, CloudUpload, Download, KeyRound, LogOut, Menu, Moon, RefreshCw, Sun, UserPlus } from 'lucide-react';
 import type { Session } from '@supabase/supabase-js';
 import { FILTER_BY_KEY, countFilters, matchesFilter, type FilterKey } from '@/lib/filters';
@@ -31,6 +31,8 @@ import { DriversView } from '@/components/DriversView';
 import { useDriverDays } from '@/hooks/useDriverDays';
 import { buildDriverDays, buildReviewGroups, singleDayFromRange, summariseDay } from '@/lib/drivers';
 import { InvoiceHistoryView } from '@/components/InvoiceHistoryView';
+import { DriverOfTheMonth } from '@/components/DriverOfTheMonth';
+import { useArchiveSummary } from '@/lib/useArchiveSummary';
 
 export default function App() {
   const [rows, setRows] = useState<RawRow[] | null>(null);
@@ -82,6 +84,15 @@ export default function App() {
   const [bulkNote, setBulkNote] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { toasts, notify, dismiss } = useToasts();
+  const archive = useArchiveSummary(!!session && isMember);
+  const archiveReminded = useRef(false);
+
+  // Remind the admin once per visit when the delivery archive is behind.
+  useEffect(() => {
+    if (!isAdmin || !archive.stale || archiveReminded.current) return;
+    archiveReminded.current = true;
+    notify('Driver stats need a new delivery report', undefined, 'Open Invoice history and import the latest report.');
+  }, [isAdmin, archive.stale, notify]);
 
   const records = useMemo<ValidatedRecord[]>(
     () => (rows ? validateRows(rows, master) : []),
@@ -441,6 +452,7 @@ export default function App() {
         onOpenHistory={() => { setView('history'); setSidebarOpen(false); }}
         driversOut={driversOut}
         driversToReview={driversToReview}
+        archiveNeedsUpload={isAdmin && archive.stale}
         masterStatus={masterStatus}
         masterCount={masterAccountCount(master)}
         hasReport={!!rows}
@@ -507,10 +519,13 @@ export default function App() {
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:p-6">
+          {(view === 'history' || view === 'drivers') && (
+            <DriverOfTheMonth award={archive.award} isAdmin={isAdmin} stale={archive.stale} lastDate={archive.lastDate} onOpenHistory={view === 'drivers' ? () => setView('history') : undefined} />
+          )}
           {view === 'history' ? (
-            <InvoiceHistoryView notify={notify} />
+            <div key="history" className="animate-fade-up flex min-h-0 flex-1 flex-col gap-4"><InvoiceHistoryView notify={notify} isAdmin={isAdmin} onArchiveChanged={() => { void archive.refresh(); }} /></div>
           ) : view === 'drivers' ? (
-            <DriversView
+            <div key="drivers" className="animate-fade-up flex min-h-0 flex-1 flex-col gap-4"><DriversView
               reportDays={reportDays}
               hasReport={!!rows}
               stored={driverDays.stored}
@@ -521,20 +536,20 @@ export default function App() {
               onReopen={driverDays.reopen}
               onDelete={driverDays.remove}
               onRetrySave={driverDays.retrySave}
-            />
+            /></div>
           ) : !rows ? (
             <UploadZone onFile={handleFile} busy={isReading} error={loadError} />
           ) : (
             <>
-              <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 shadow-sm">
+              <section key={filter} className="animate-fade-up flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 shadow-sm">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-ink-3">CURRENT REVIEW</p>
                   <h2 className="truncate text-lg font-semibold text-ink">{FILTER_BY_KEY[filter].label}</h2>
                   <p className="text-sm text-ink-2">{fileName}{dateRange ? ` · ${dateRange}` : ''}</p>
                 </div>
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="rounded-lg bg-accent-soft px-3 py-2 font-medium text-accent-ink">{visible.length.toLocaleString()} shown</span>
-                  <span className="rounded-lg bg-surface-2 px-3 py-2 text-ink-2">{counts.needsaction.toLocaleString()} need action</span>
+                  <span key={visible.length} className="animate-count-pop rounded-lg bg-accent-soft px-3 py-2 font-medium text-accent-ink">{visible.length.toLocaleString()} shown</span>
+                  <span key={counts.needsaction} className="animate-count-pop rounded-lg bg-surface-2 px-3 py-2 text-ink-2">{counts.needsaction.toLocaleString()} need action</span>
                 </div>
               </section>
               <div className="flex flex-wrap items-center gap-3">

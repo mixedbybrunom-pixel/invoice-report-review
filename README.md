@@ -1,6 +1,6 @@
 # Invoice Report Review
 
-Version 1.22.2
+Version 1.23.0
 
 Hosted on Cloudflare Workers. Every commit to the main branch is built and deployed automatically.
 
@@ -52,6 +52,12 @@ Then start the app and check the review flow:
 3. Change a row in the report and upload the edited report; it should have a separate review state.
 4. Sign in from another authorized browser profile and confirm the saved resolution is shared.
 
+
+## What's new in 1.23.0
+
+- **Driver of the month star**: a shining gold star card shows the best driver (most confirmed deliveries) of the last finished month on Invoice history and on Drivers and vehicles. The month we are in is never awarded; on the 1st the finished month takes over. The monthly list marks winners with a star and labels the current month "In progress". Ties share the star.
+- **Admin-only import and reminder**: only the admin can import a delivery report into Invoice history (the button is hidden for reviewers and the database now refuses their writes; run `supabase/migrations/20261127090000_invoice_archive_admin_only.sql`). When the archive has no data from the last working day, the admin sees an amber notice, a pulsing dot beside Invoice history in the sidebar and one reminder when the app opens. Reviewers just see "stats run up to <date>".
+- **Subtle motion**: views and the review header fade up, the shown/need-action counts pop when they change, sidebar items nudge on hover, cards lift slightly, and the star shines. All motion switches off for people who prefer reduced motion.
 
 ## What's new in 1.22.2
 

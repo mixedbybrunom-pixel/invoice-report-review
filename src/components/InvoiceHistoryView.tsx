@@ -6,6 +6,8 @@ import { parseDeliveryDate } from '@/lib/drivers';
 import { supabase } from '@/lib/supabase';
 import type { RawRow } from '@/lib/types';
 import { Modal } from '@/components/ui/Modal';
+import { DriverStar } from '@/components/DriverStar';
+import { isCompletedMonth } from '@/lib/driverAwards';
 
 type ArchiveEvent = {
   event_key: string; invoice_no: string; account_no: string; customer_name: string;
@@ -64,7 +66,7 @@ async function makeEventKey(row: Omit<ArchiveEvent, 'event_key' | 'outcome'>) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function InvoiceHistoryView({ notify }: { notify: (message: string, kind?: 'success' | 'error', detail?: string) => void }) {
+export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { notify: (message: string, kind?: 'success' | 'error', detail?: string) => void; isAdmin: boolean; onArchiveChanged?: () => void }) {
   const initialDriverCache = readDriverStatsCache();
   const [query, setQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'invoices' | 'drivers'>(readActiveTab);
@@ -186,6 +188,7 @@ export function InvoiceHistoryView({ notify }: { notify: (message: string, kind?
   }, [monthlyDriverRows]);
 
   const importReport = async (file: File) => {
+    if (!isAdmin) { notify('Only the admin can import reports', 'error'); return; }
     setUploading(true); setUploadError(''); setProgress('Reading report…');
     try {
       const parsed = await readReport(file);
@@ -231,6 +234,7 @@ export function InvoiceHistoryView({ notify }: { notify: (message: string, kind?
       const throughYesterday = dateInJohannesburgDaysAgo(1);
       notify(`Invoice history refreshed with ${payload.length.toLocaleString()} valid invoice events`, 'success', `Data through ${throughYesterday}${skippedToday ? ` · skipped ${skippedToday.toLocaleString()} rows dated today` : ''}${undated ? ` · skipped ${undated.toLocaleString()} rows without delivery dates` : ''}`);
       setRefreshToken((value) => value + 1);
+      onArchiveChanged?.();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not import this report.';
       setUploadError(message); notify('Invoice history was not fully refreshed', 'error', message);
@@ -241,7 +245,7 @@ export function InvoiceHistoryView({ notify }: { notify: (message: string, kind?
     <section className="rounded-2xl border border-line bg-surface p-5 shadow-sm md:p-7">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div><p className="text-xs font-semibold tracking-wide text-accent">INVOICE DATABASE</p><h2 className="mt-1 text-2xl font-semibold">Invoice history</h2><p className="mt-2 max-w-2xl text-sm text-ink-2">Search invoice events across archived reports. Upload a separate, clean report of any length; rows dated today are skipped. Daily review uploads do not update this archive.</p></div>
-        <button onClick={() => inputRef.current?.click()} disabled={uploading} className="btn-primary min-h-11"><FileUp className="h-4 w-4"/>{uploading ? 'Importing…' : 'Import report through yesterday'}</button>
+        {isAdmin ? <button onClick={() => inputRef.current?.click()} disabled={uploading} className="btn-primary min-h-11"><FileUp className="h-4 w-4"/>{uploading ? 'Importing…' : 'Import report through yesterday'}</button> : <p className="max-w-[14rem] text-xs text-ink-3">Only the admin can import reports.</p>}
         <input ref={inputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e: ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; if (file) void importReport(file); }}/>
       </div>
       {(progress || uploadError) && <div className={`mt-4 flex items-center gap-2 rounded-lg px-3 py-2 text-sm ${uploadError ? 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300' : 'bg-accent-soft text-accent-ink'}`}>{uploadError ? <AlertCircle className="h-4 w-4 shrink-0"/> : <Loader2 className="h-4 w-4 animate-spin"/>}{progress || uploadError}</div>}
@@ -345,21 +349,23 @@ export function InvoiceHistoryView({ notify }: { notify: (message: string, kind?
         })()}
         <div className="border-t border-line px-5 py-3 text-xs text-ink-3">Rate is Delivered ÷ (Delivered + Failed); unconfirmed records are excluded. Counts are report events and may include multiple deliveries for one invoice.</div>
         <section className="border-t border-line p-5 md:p-6">
-          <div className="mb-4"><h4 className="font-semibold">Monthly best drivers</h4><p className="mt-1 text-xs text-ink-3">Ranked by delivered records in each month. Ties are shown together; confirmed delivery rate is included for context.</p></div>
+          <div className="mb-4"><h4 className="font-semibold">Monthly best drivers</h4><p className="mt-1 text-xs text-ink-3">Ranked by delivered records in each month. The star goes to finished months only; the month in progress is not awarded until it ends. Ties are shown together.</p></div>
           {!monthlyGroups.length ? <p className="text-sm text-ink-3">No monthly delivery records available.</p> : <div className="grid gap-3 md:grid-cols-2">
             {monthlyGroups.map(([month, drivers]) => {
               const highestDelivered = Math.max(...drivers.map((driver) => driver.delivered));
-              const leaders = drivers.filter((driver) => driver.delivered === highestDelivered && highestDelivered > 0);
+              const completed = isCompletedMonth(month);
+              const leaders = completed ? drivers.filter((driver) => driver.delivered === highestDelivered && highestDelivered > 0) : [];
               const label = new Date(`${month}T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
               return <article key={month} className="rounded-xl border border-line bg-surface-2/50 p-4">
-                <h5 className="text-sm font-semibold">{label}</h5>
+                <h5 className="flex items-center gap-2 text-sm font-semibold">{label}{!completed && <span className="rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-ink-2">In progress</span>}</h5>
                 {leaders.length ? <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                  <div><p className="text-xs text-ink-3">{leaders.length > 1 ? 'Joint monthly leaders' : 'Best driver'}</p><p className="mt-0.5 font-medium">{leaders.map((driver) => driver.name).join(', ')}</p></div>
+                  <DriverStar size={36} />
+                  <div className="min-w-0 flex-1"><p className="text-xs text-ink-3">{leaders.length > 1 ? 'Joint monthly leaders' : 'Best driver'}</p><p className="mt-0.5 font-medium">{leaders.map((driver) => driver.name).join(', ')}</p></div>
                   <div className="text-right"><p className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">{highestDelivered.toLocaleString()} delivered</p>{leaders.length === 1 && <p className="text-xs text-ink-3">{leaders[0].rate == null ? 'No confirmed rate' : `${Math.round(leaders[0].rate * 100)}% confirmed rate`}</p>}</div>
-                </div> : <p className="mt-3 text-sm text-ink-3">No confirmed deliveries this month.</p>}
+                </div> : <p className="mt-3 text-sm text-ink-3">{completed ? 'No confirmed deliveries this month.' : 'The best driver is confirmed when this month ends.'}</p>}
                 <details className="mt-3 border-t border-line pt-2">
                   <summary className="cursor-pointer text-xs font-medium text-ink-2">Show all {drivers.length} drivers this month</summary>
-                  <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[420px] text-xs"><thead><tr className="text-left text-ink-3"><th className="py-2 font-medium">Driver</th><th className="px-2 py-2 text-right font-medium">Delivered</th><th className="px-2 py-2 text-right font-medium">Failed</th><th className="py-2 text-right font-medium">Rate</th></tr></thead><tbody>{drivers.map((driver) => <tr key={driver.name} className="border-t border-line"><th className="py-2 text-left font-medium">{driver.name}{driver.delivered === highestDelivered && highestDelivered > 0 ? ' ★' : ''}</th><td className="px-2 py-2 text-right tabular-nums">{driver.delivered.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.failed.toLocaleString()}</td><td className="py-2 text-right tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td></tr>)}</tbody></table></div>
+                  <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[420px] text-xs"><thead><tr className="text-left text-ink-3"><th className="py-2 font-medium">Driver</th><th className="px-2 py-2 text-right font-medium">Delivered</th><th className="px-2 py-2 text-right font-medium">Failed</th><th className="py-2 text-right font-medium">Rate</th></tr></thead><tbody>{drivers.map((driver) => <tr key={driver.name} className="border-t border-line"><th className="py-2 text-left font-medium">{driver.name}{completed && driver.delivered === highestDelivered && highestDelivered > 0 ? <span className="ml-1 text-amber-500" aria-label="Driver of the month">★</span> : null}</th><td className="px-2 py-2 text-right tabular-nums">{driver.delivered.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.failed.toLocaleString()}</td><td className="py-2 text-right tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td></tr>)}</tbody></table></div>
                 </details>
               </article>;
             })}

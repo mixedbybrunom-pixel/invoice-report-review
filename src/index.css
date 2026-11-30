@@ -131,6 +131,39 @@
   100% { transform: translateX(100%); }
 }
 
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes count-pop {
+  0% { transform: scale(0.92); opacity: 0.5; }
+  60% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); }
+}
+
+@keyframes star-shine {
+  0%, 55% { transform: translateX(0) rotate(20deg); opacity: 0; }
+  62% { opacity: 0.7; }
+  100% { transform: translateX(110px) rotate(20deg); opacity: 0; }
+}
+
+@keyframes star-float {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-3px) rotate(2deg); }
+}
+
+@keyframes star-spark {
+  0%, 100% { transform: scale(0); opacity: 0; }
+  50% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes pulse-dot {
+  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+  70% { box-shadow: 0 0 0 7px rgba(245, 158, 11, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+}
+
 @keyframes bounce-soft {
   0%, 100% { transform: translateY(0) scale(1); }
   30% { transform: translateY(-10px) scale(1.08); }
@@ -142,6 +175,19 @@
 .animate-pop-in { animation: pop-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .animate-slide-in-right { animation: slide-in-right 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .animate-toast-in { animation: toast-in 220ms ease-out both; }
+.animate-fade-up { animation: fade-up 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.animate-count-pop { animation: count-pop 320ms ease-out both; }
+.star-shine { animation: star-shine 4.5s ease-in-out infinite; }
+.star-float { animation: star-float 4s ease-in-out infinite; }
+.star-spark { animation: star-spark 2.6s ease-in-out infinite; }
+.pulse-dot { animation: pulse-dot 2s ease-out infinite; }
+
+/* Small touches: cards lift a little, sidebar items nudge, buttons stay springy. */
+aside nav button { transition: background-color 150ms, transform 150ms, color 150ms; }
+aside nav li > button:hover { transform: translateX(2px); }
+.record-table-head ~ tbody tr, table tbody tr { transition: background-color 120ms; }
+section.shadow-sm, article { transition: box-shadow 200ms, transform 200ms; }
+section.shadow-sm:hover, article:hover { box-shadow: 0 6px 18px -8px rgba(15, 23, 42, 0.22); }
 .animate-bounce-soft { animation: bounce-soft 900ms ease-in-out 2; }
 
 .scrollbar-thin {
