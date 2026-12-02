@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { AlertCircle, BarChart3, CheckCircle2, ChevronRight, Clock3, Database, FileUp, Loader2, Search, XCircle } from 'lucide-react';
 import { readReport } from '@/lib/workbook';
-import { INVOICE_RULES, isSuperstructInvoice, normalizeAccountKey } from '@/lib/rules';
+import { normalizeAccountKey } from '@/lib/rules';
 import { parseDeliveryDate } from '@/lib/drivers';
 import { supabase } from '@/lib/supabase';
-import type { RawRow } from '@/lib/types';
 import { Modal } from '@/components/ui/Modal';
 import { DriverStar } from '@/components/DriverStar';
 import { isCompletedMonth } from '@/lib/driverAwards';
@@ -25,10 +24,11 @@ type DriverStats = {
   delivered: number;
   failed: number;
   unconfirmed: number;
+  boxes_delivered: number;
 };
 type MonthlyDriverStats = DriverStats & { month_start: string };
 
-const DRIVER_STATS_CACHE_KEY = 'invoice-db-driver-stats-v2';
+const DRIVER_STATS_CACHE_KEY = 'invoice-db-driver-stats-v3';
 const DRIVER_STATS_CACHE_TTL = 10 * 60 * 1000;
 
 function readDriverStatsCache(): { stats: DriverStats[]; monthly: MonthlyDriverStats[]; savedAt: number } | null {
@@ -47,11 +47,7 @@ function readActiveTab(): 'invoices' | 'drivers' {
 }
 
 const str = (v: unknown) => String(v ?? '').trim();
-const isValidInvoice = (row: RawRow, invoice: string, account: string) =>
-  INVOICE_RULES.repairs.test(invoice) || INVOICE_RULES.repairCollections.test(invoice) ||
-  INVOICE_RULES.collections.test(invoice) || INVOICE_RULES.internal.test(invoice) ||
-  (INVOICE_RULES.valid8.test(invoice) && INVOICE_RULES.validStart.test(invoice)) ||
-  INVOICE_RULES.validNew7.test(invoice) || isSuperstructInvoice(account, invoice);
+// The archive report is already cleaned, so any non-empty invoice number is accepted.
 
 function dateInJohannesburgDaysAgo(days: number) {
   const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Johannesburg' }));
@@ -161,6 +157,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
       delivered: Number(driver.delivered),
       failed: Number(driver.failed),
       unconfirmed: Number(driver.unconfirmed),
+      boxes: Number(driver.boxes_delivered ?? 0),
       rate: Number(driver.delivered) + Number(driver.failed) ? Number(driver.delivered) / (Number(driver.delivered) + Number(driver.failed)) : null,
     })).sort((a, b) => b.deliveries - a.deliveries || a.name.localeCompare(b.name));
   }, [driverStats]);
@@ -178,6 +175,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
     delivered: Number(driver.delivered),
     failed: Number(driver.failed),
     unconfirmed: Number(driver.unconfirmed),
+    boxes: Number(driver.boxes_delivered ?? 0),
     rate: Number(driver.delivered) + Number(driver.failed) ? Number(driver.delivered) / (Number(driver.delivered) + Number(driver.failed)) : null,
   })).filter((driver) => !driverQuery.trim() || driver.name.toLowerCase().includes(driverQuery.trim().toLowerCase())), [monthlyDriverStats, driverQuery]);
 
@@ -205,7 +203,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
         if (!date) continue;
         const invoice = str(row['Invoice No']).toUpperCase();
         const account = normalizeAccountKey(row['Customer']);
-        if (!isValidInvoice(row, invoice, account)) continue;
+        if (!invoice) continue;
         const details = str(row['Details']);
         const base = {
           invoice_no: invoice, account_no: account, customer_name: str(row['Customer Name']),
@@ -218,7 +216,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
         unique.set([invoice, account, date, base.document_id, base.driver_name, base.vehicle, details].join('|'), base);
       }
       const prepared = [...unique.values()];
-      if (!prepared.length) throw new Error('No valid invoice numbers were found in this report. Nothing was imported.');
+      if (!prepared.length) throw new Error('No invoice numbers were found in this report. Nothing was imported.');
       const payload: ArchiveUpsert[] = [];
       for (let i = 0; i < prepared.length; i += 1) {
         const row = prepared[i];
@@ -232,7 +230,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
       }
       setProgress('');
       const throughYesterday = dateInJohannesburgDaysAgo(1);
-      notify(`Invoice history refreshed with ${payload.length.toLocaleString()} valid invoice events`, 'success', `Data through ${throughYesterday}${skippedToday ? ` · skipped ${skippedToday.toLocaleString()} rows dated today` : ''}${undated ? ` · skipped ${undated.toLocaleString()} rows without delivery dates` : ''}`);
+      notify(`Invoice history refreshed with ${payload.length.toLocaleString()} invoice events`, 'success', `Data through ${throughYesterday}${skippedToday ? ` · skipped ${skippedToday.toLocaleString()} rows dated today` : ''}${undated ? ` · skipped ${undated.toLocaleString()} rows without delivery dates` : ''}`);
       setRefreshToken((value) => value + 1);
       onArchiveChanged?.();
     } catch (error) {
@@ -337,17 +335,19 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
             delivered: sum.delivered + driver.delivered,
             failed: sum.failed + driver.failed,
             unconfirmed: sum.unconfirmed + driver.unconfirmed,
-          }), { deliveries: 0, invoices: 0, delivered: 0, failed: 0, unconfirmed: 0 });
+            boxes: sum.boxes + driver.boxes,
+          }), { deliveries: 0, invoices: 0, delivered: 0, failed: 0, unconfirmed: 0, boxes: 0 });
           const confirmed = totals.delivered + totals.failed;
           const rate = confirmed ? Math.round((totals.delivered / confirmed) * 100) : null;
-          return <div className="grid grid-cols-2 gap-3 p-5 md:grid-cols-4 md:p-6">
+          return <div className="grid grid-cols-2 gap-3 p-5 md:grid-cols-5 md:p-6">
             <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Delivery records</p><p className="mt-1 text-2xl font-semibold">{totals.deliveries.toLocaleString()}</p></div>
             <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Drivers</p><p className="mt-1 text-2xl font-semibold">{driverRows.length.toLocaleString()}</p></div>
             <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Delivered</p><p className="mt-1 text-2xl font-semibold text-emerald-700 dark:text-emerald-300">{totals.delivered.toLocaleString()}</p></div>
+            <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Boxes delivered</p><p className="mt-1 text-2xl font-semibold">{totals.boxes.toLocaleString()}</p></div>
             <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Confirmed delivery rate</p><p className="mt-1 text-2xl font-semibold">{rate == null ? '—' : `${rate}%`}</p><p className="mt-1 text-xs text-ink-3">{totals.failed.toLocaleString()} failed · {totals.unconfirmed.toLocaleString()} unconfirmed</p></div>
           </div>;
         })()}
-        <div className="border-t border-line px-5 py-3 text-xs text-ink-3">Rate is Delivered ÷ (Delivered + Failed); unconfirmed records are excluded. Counts are report events and may include multiple deliveries for one invoice.</div>
+        <div className="border-t border-line px-5 py-3 text-xs text-ink-3">Rate is Delivered ÷ (Delivered + Failed); unconfirmed records are excluded. Boxes are the Invoice Qty on delivered records. Counts are report events and may include multiple deliveries for one invoice.</div>
         <section className="border-t border-line p-5 md:p-6">
           <div className="mb-4"><h4 className="font-semibold">Monthly best drivers</h4><p className="mt-1 text-xs text-ink-3">Ranked by delivered records in each month. The star goes to finished months only; the month in progress is not awarded until it ends. Ties are shown together.</p></div>
           {!monthlyGroups.length ? <p className="text-sm text-ink-3">No monthly delivery records available.</p> : <div className="grid gap-3 md:grid-cols-2">
@@ -365,19 +365,19 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
                 </div> : <p className="mt-3 text-sm text-ink-3">{completed ? 'No confirmed deliveries this month.' : 'The best driver is confirmed when this month ends.'}</p>}
                 <details className="mt-3 border-t border-line pt-2">
                   <summary className="cursor-pointer text-xs font-medium text-ink-2">Show all {drivers.length} drivers this month</summary>
-                  <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[420px] text-xs"><thead><tr className="text-left text-ink-3"><th className="py-2 font-medium">Driver</th><th className="px-2 py-2 text-right font-medium">Delivered</th><th className="px-2 py-2 text-right font-medium">Failed</th><th className="py-2 text-right font-medium">Rate</th></tr></thead><tbody>{drivers.map((driver) => <tr key={driver.name} className="border-t border-line"><th className="py-2 text-left font-medium">{driver.name}{completed && driver.delivered === highestDelivered && highestDelivered > 0 ? <span className="ml-1 text-amber-500" aria-label="Driver of the month">★</span> : null}</th><td className="px-2 py-2 text-right tabular-nums">{driver.delivered.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.failed.toLocaleString()}</td><td className="py-2 text-right tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td></tr>)}</tbody></table></div>
+                  <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[460px] text-xs"><thead><tr className="text-left text-ink-3"><th className="py-2 font-medium">Driver</th><th className="px-2 py-2 text-right font-medium">Delivered</th><th className="px-2 py-2 text-right font-medium">Boxes</th><th className="px-2 py-2 text-right font-medium">Failed</th><th className="py-2 text-right font-medium">Rate</th></tr></thead><tbody>{drivers.map((driver) => <tr key={driver.name} className="border-t border-line"><th className="py-2 text-left font-medium">{driver.name}{completed && driver.delivered === highestDelivered && highestDelivered > 0 ? <span className="ml-1 text-amber-500" aria-label="Driver of the month">★</span> : null}</th><td className="px-2 py-2 text-right tabular-nums">{driver.delivered.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.boxes.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.failed.toLocaleString()}</td><td className="py-2 text-right tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td></tr>)}</tbody></table></div>
                 </details>
               </article>;
             })}
           </div>}
         </section>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] border-collapse text-sm">
+          <table className="w-full min-w-[820px] border-collapse text-sm">
             <thead className="bg-surface-2 text-left text-xs text-ink-3"><tr>
-              <th className="px-5 py-3 font-medium">Driver</th><th className="px-4 py-3 text-right font-medium">Records</th><th className="px-4 py-3 text-right font-medium">Invoices</th><th className="px-4 py-3 text-right font-medium">Delivered</th><th className="px-4 py-3 text-right font-medium">Failed</th><th className="px-4 py-3 text-right font-medium">Unconfirmed</th><th className="px-5 py-3 text-right font-medium">Confirmed rate</th>
+              <th className="px-5 py-3 font-medium">Driver</th><th className="px-4 py-3 text-right font-medium">Records</th><th className="px-4 py-3 text-right font-medium">Invoices</th><th className="px-4 py-3 text-right font-medium">Delivered</th><th className="px-4 py-3 text-right font-medium">Boxes</th><th className="px-4 py-3 text-right font-medium">Failed</th><th className="px-4 py-3 text-right font-medium">Unconfirmed</th><th className="px-5 py-3 text-right font-medium">Confirmed rate</th>
             </tr></thead>
             <tbody>{visibleDriverStats.map((driver) => <tr key={driver.name} className="border-t border-line hover:bg-surface-2/50">
-              <th scope="row" className="px-5 py-3 text-left font-medium">{driver.name}</th><td className="px-4 py-3 text-right tabular-nums">{driver.deliveries.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.invoices.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-emerald-700 dark:text-emerald-300">{driver.delivered.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-red-700 dark:text-red-300">{driver.failed.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.unconfirmed.toLocaleString()}</td><td className="px-5 py-3 text-right font-medium tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td>
+              <th scope="row" className="px-5 py-3 text-left font-medium">{driver.name}</th><td className="px-4 py-3 text-right tabular-nums">{driver.deliveries.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.invoices.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-emerald-700 dark:text-emerald-300">{driver.delivered.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.boxes.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-red-700 dark:text-red-300">{driver.failed.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.unconfirmed.toLocaleString()}</td><td className="px-5 py-3 text-right font-medium tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td>
             </tr>)}</tbody>
           </table>
           {!visibleDriverStats.length && <p className="p-8 text-center text-sm text-ink-3">No drivers match “{driverQuery}”.</p>}

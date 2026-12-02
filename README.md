@@ -1,6 +1,6 @@
 # Invoice Report Review
 
-Version 1.23.0
+Version 1.24.0
 
 Hosted on Cloudflare Workers. Every commit to the main branch is built and deployed automatically.
 
@@ -52,6 +52,12 @@ Then start the app and check the review flow:
 3. Change a row in the report and upload the edited report; it should have a separate review state.
 4. Sign in from another authorized browser profile and confirm the saved resolution is shared.
 
+
+## What's new in 1.24.0
+
+- Invoice history import now accepts **any invoice number format** (the report is already cleaned). Only rows with no invoice number or no valid delivery date are skipped. Re-import a report to bring in rows that were previously skipped; existing rows are not duplicated.
+- Driver analytics now show **boxes delivered** (sum of Invoice Qty on delivered records) per driver, per month and in the totals.
+- Database: `20261202090000_driver_boxes.sql` adds `boxes_delivered` to both driver statistics functions. Run it before deploying.
 
 ## What's new in 1.23.0
 
