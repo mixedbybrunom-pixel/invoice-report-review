@@ -1,6 +1,6 @@
 # Invoice Report Review
 
-Version 1.24.0
+Version 1.25.0
 
 Hosted on Cloudflare Workers. Every commit to the main branch is built and deployed automatically.
 
@@ -52,6 +52,14 @@ Then start the app and check the review flow:
 3. Change a row in the report and upload the edited report; it should have a separate review state.
 4. Sign in from another authorized browser profile and confirm the saved resolution is shared.
 
+
+## What's new in 1.25.0
+
+- **Two monthly awards:** the gold star is Driver of the month by **most delivered invoices** (now labelled as such), and a new blue star goes to the driver with the **most boxes delivered**. Both appear for finished months only, in the top banner, in each month card and next to the driver's name. Ties are shared.
+
+## What's new in 1.24.1
+
+- Invoice history and Driver analytics now use the full width of the page, matching the Driver of the Month banner (no side gaps).
 
 ## What's new in 1.24.0
 

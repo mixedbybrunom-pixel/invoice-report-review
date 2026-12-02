@@ -5,6 +5,7 @@ export interface MonthlyDriverRow {
   driver_name: string;
   delivered: number | string;
   failed: number | string;
+  boxes_delivered?: number | string | null;
 }
 
 export interface MonthAward {
@@ -14,6 +15,9 @@ export interface MonthAward {
   delivered: number;
   /** Delivered / (delivered + failed) for a single leader, otherwise null. */
   rate: number | null;
+  /** Driver(s) with the most boxes delivered in the same month, and that box count. */
+  boxLeaders: string[];
+  boxes: number;
 }
 
 /** Today's date in South Africa as YYYY-MM-DD. */
@@ -54,6 +58,12 @@ export function isCompletedMonth(monthStart: string, today: string = todayInJoha
   return monthStart < monthStartOf(today);
 }
 
+/** Drivers with the highest value (above zero). Ties are shared. */
+export function topBy<T>(rows: T[], value: (row: T) => number): { leaders: T[]; best: number } {
+  const best = Math.max(0, ...rows.map(value));
+  return { leaders: best > 0 ? rows.filter((r) => value(r) === best) : [], best };
+}
+
 export function leadersOf(rows: { name: string; delivered: number; failed: number }[]): { leaders: typeof rows; delivered: number } {
   const best = Math.max(0, ...rows.map((r) => r.delivered));
   return { leaders: best > 0 ? rows.filter((r) => r.delivered === best) : [], delivered: best };
@@ -65,9 +75,10 @@ export function latestMonthAward(rows: MonthlyDriverRow[], today: string = today
   for (const month of months) {
     const drivers = rows
       .filter((r) => r.month_start === month)
-      .map((r) => ({ name: r.driver_name, delivered: Number(r.delivered), failed: Number(r.failed) }));
+      .map((r) => ({ name: r.driver_name, delivered: Number(r.delivered), failed: Number(r.failed), boxes: Number(r.boxes_delivered ?? 0) || 0 }));
     const { leaders, delivered } = leadersOf(drivers);
     if (!leaders.length) continue;
+    const byBoxes = topBy(drivers, (d) => d.boxes);
     const confirmed = leaders[0].delivered + leaders[0].failed;
     return {
       month,
@@ -75,6 +86,8 @@ export function latestMonthAward(rows: MonthlyDriverRow[], today: string = today
       leaders: leaders.map((l) => l.name),
       delivered,
       rate: leaders.length === 1 && confirmed ? leaders[0].delivered / confirmed : null,
+      boxLeaders: byBoxes.leaders.map((l) => l.name),
+      boxes: byBoxes.best,
     };
   }
   return null;

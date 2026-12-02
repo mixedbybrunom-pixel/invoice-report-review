@@ -239,7 +239,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
     } finally { setUploading(false); setProgress(''); if (inputRef.current) inputRef.current.value = ''; }
   };
 
-  return <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+  return <div className="flex w-full flex-col gap-5">
     <section className="rounded-2xl border border-line bg-surface p-5 shadow-sm md:p-7">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div><p className="text-xs font-semibold tracking-wide text-accent">INVOICE DATABASE</p><h2 className="mt-1 text-2xl font-semibold">Invoice history</h2><p className="mt-2 max-w-2xl text-sm text-ink-2">Search invoice events across archived reports. Upload a separate, clean report of any length; rows dated today are skipped. Daily review uploads do not update this archive.</p></div>
@@ -349,23 +349,30 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
         })()}
         <div className="border-t border-line px-5 py-3 text-xs text-ink-3">Rate is Delivered ÷ (Delivered + Failed); unconfirmed records are excluded. Boxes are the Invoice Qty on delivered records. Counts are report events and may include multiple deliveries for one invoice.</div>
         <section className="border-t border-line p-5 md:p-6">
-          <div className="mb-4"><h4 className="font-semibold">Monthly best drivers</h4><p className="mt-1 text-xs text-ink-3">Ranked by delivered records in each month. The star goes to finished months only; the month in progress is not awarded until it ends. Ties are shown together.</p></div>
+          <div className="mb-4"><h4 className="font-semibold">Monthly best drivers</h4><p className="mt-1 text-xs text-ink-3">Driver of the month (gold star) is the most delivered invoices; the blue star is the most boxes delivered. Stars go to finished months only; the month in progress is not awarded until it ends. Ties are shown together.</p></div>
           {!monthlyGroups.length ? <p className="text-sm text-ink-3">No monthly delivery records available.</p> : <div className="grid gap-3 md:grid-cols-2">
             {monthlyGroups.map(([month, drivers]) => {
               const highestDelivered = Math.max(...drivers.map((driver) => driver.delivered));
               const completed = isCompletedMonth(month);
               const leaders = completed ? drivers.filter((driver) => driver.delivered === highestDelivered && highestDelivered > 0) : [];
+              const highestBoxes = Math.max(0, ...drivers.map((driver) => driver.boxes));
+              const boxLeaders = completed && highestBoxes > 0 ? drivers.filter((driver) => driver.boxes === highestBoxes) : [];
               const label = new Date(`${month}T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
               return <article key={month} className="rounded-xl border border-line bg-surface-2/50 p-4">
                 <h5 className="flex items-center gap-2 text-sm font-semibold">{label}{!completed && <span className="rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-ink-2">In progress</span>}</h5>
                 {leaders.length ? <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                   <DriverStar size={36} />
-                  <div className="min-w-0 flex-1"><p className="text-xs text-ink-3">{leaders.length > 1 ? 'Joint monthly leaders' : 'Best driver'}</p><p className="mt-0.5 font-medium">{leaders.map((driver) => driver.name).join(', ')}</p></div>
-                  <div className="text-right"><p className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">{highestDelivered.toLocaleString()} delivered</p>{leaders.length === 1 && <p className="text-xs text-ink-3">{leaders[0].rate == null ? 'No confirmed rate' : `${Math.round(leaders[0].rate * 100)}% confirmed rate`}</p>}</div>
+                  <div className="min-w-0 flex-1"><p className="text-xs text-ink-3">{leaders.length > 1 ? 'Drivers of the month' : 'Driver of the month'} · most delivered invoices</p><p className="mt-0.5 font-medium">{leaders.map((driver) => driver.name).join(', ')}</p></div>
+                  <div className="text-right"><p className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">{highestDelivered.toLocaleString()} delivered invoices</p>{leaders.length === 1 && <p className="text-xs text-ink-3">{leaders[0].rate == null ? 'No confirmed rate' : `${Math.round(leaders[0].rate * 100)}% confirmed rate`}</p>}</div>
                 </div> : <p className="mt-3 text-sm text-ink-3">{completed ? 'No confirmed deliveries this month.' : 'The best driver is confirmed when this month ends.'}</p>}
+                {boxLeaders.length > 0 && <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                  <DriverStar size={36} variant="blue" />
+                  <div className="min-w-0 flex-1"><p className="text-xs text-ink-3">{boxLeaders.length > 1 ? 'Most boxes delivered (tie)' : 'Most boxes delivered'}</p><p className="mt-0.5 font-medium">{boxLeaders.map((driver) => driver.name).join(', ')}</p></div>
+                  <div className="text-right"><p className="text-sm font-semibold text-sky-700 dark:text-sky-300">{highestBoxes.toLocaleString()} boxes</p></div>
+                </div>}
                 <details className="mt-3 border-t border-line pt-2">
                   <summary className="cursor-pointer text-xs font-medium text-ink-2">Show all {drivers.length} drivers this month</summary>
-                  <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[460px] text-xs"><thead><tr className="text-left text-ink-3"><th className="py-2 font-medium">Driver</th><th className="px-2 py-2 text-right font-medium">Delivered</th><th className="px-2 py-2 text-right font-medium">Boxes</th><th className="px-2 py-2 text-right font-medium">Failed</th><th className="py-2 text-right font-medium">Rate</th></tr></thead><tbody>{drivers.map((driver) => <tr key={driver.name} className="border-t border-line"><th className="py-2 text-left font-medium">{driver.name}{completed && driver.delivered === highestDelivered && highestDelivered > 0 ? <span className="ml-1 text-amber-500" aria-label="Driver of the month">★</span> : null}</th><td className="px-2 py-2 text-right tabular-nums">{driver.delivered.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.boxes.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.failed.toLocaleString()}</td><td className="py-2 text-right tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td></tr>)}</tbody></table></div>
+                  <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[460px] text-xs"><thead><tr className="text-left text-ink-3"><th className="py-2 font-medium">Driver</th><th className="px-2 py-2 text-right font-medium">Delivered</th><th className="px-2 py-2 text-right font-medium">Boxes</th><th className="px-2 py-2 text-right font-medium">Failed</th><th className="py-2 text-right font-medium">Rate</th></tr></thead><tbody>{drivers.map((driver) => <tr key={driver.name} className="border-t border-line"><th className="py-2 text-left font-medium">{driver.name}{completed && driver.delivered === highestDelivered && highestDelivered > 0 ? <span className="ml-1 text-amber-500" aria-label="Driver of the month, most delivered invoices">★</span> : null}{completed && highestBoxes > 0 && driver.boxes === highestBoxes ? <span className="ml-1 text-sky-500" aria-label="Most boxes delivered">★</span> : null}</th><td className="px-2 py-2 text-right tabular-nums">{driver.delivered.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.boxes.toLocaleString()}</td><td className="px-2 py-2 text-right tabular-nums">{driver.failed.toLocaleString()}</td><td className="py-2 text-right tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td></tr>)}</tbody></table></div>
                 </details>
               </article>;
             })}

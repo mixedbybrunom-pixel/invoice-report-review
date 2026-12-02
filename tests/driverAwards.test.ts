@@ -41,3 +41,19 @@ test('weekdays are used to decide if the archive is behind', () => {
   assert.equal(isArchiveStale('2026-11-27', '2026-11-30'), false);
   assert.equal(isArchiveStale(null, '2026-11-27'), true);
 });
+
+test('most boxes is awarded separately from most delivered invoices', () => {
+  const data = [
+    { month_start: '2026-10-01', driver_name: 'Invoices', delivered: 600, failed: 0, boxes_delivered: 900 },
+    { month_start: '2026-10-01', driver_name: 'Boxes', delivered: 300, failed: 0, boxes_delivered: 2000 },
+  ];
+  const award = latestMonthAward(data, '2026-11-27');
+  assert.deepEqual(award?.leaders, ['Invoices']);
+  assert.deepEqual(award?.boxLeaders, ['Boxes']);
+  assert.equal(award?.boxes, 2000);
+});
+
+test('boxes award is empty when no box counts exist', () => {
+  const award = latestMonthAward([{ month_start: '2026-10-01', driver_name: 'A', delivered: 5, failed: 0 }], '2026-11-27');
+  assert.deepEqual(award?.boxLeaders, []);
+});
