@@ -86,3 +86,24 @@ export async function saveResolutions(
     }
   }
 }
+
+export interface LegacyMove {
+  legacyKey: string;
+  newKey: string;
+  invoiceNo: string;
+  resolution: Resolution;
+}
+
+/** Copies marks saved under the old per-file report id into the new shared scope, then removes the old rows. */
+export async function moveLegacyResolutions(legacyReportId: string, scopeId: string, moves: LegacyMove[]): Promise<void> {
+  for (let i = 0; i < moves.length; i += WRITE_CHUNK) {
+    const chunk = moves.slice(i, i + WRITE_CHUNK);
+    const { error } = await supabase.from('invoice_resolutions').upsert(
+      chunk.map((m) => ({ report_id: scopeId, record_id: m.newKey, invoice_no: m.invoiceNo, status: m.resolution.status, reason: m.resolution.reason, note: m.resolution.note, resolved_at: m.resolution.resolvedAt, resolved_by: m.resolution.resolvedBy })),
+      { onConflict: 'report_id,record_id', ignoreDuplicates: true },
+    );
+    if (error) throw new Error(error.message);
+    const { error: deleteError } = await supabase.from('invoice_resolutions').delete().eq('report_id', legacyReportId).in('record_id', chunk.map((m) => m.legacyKey));
+    if (deleteError) throw new Error(deleteError.message);
+  }
+}

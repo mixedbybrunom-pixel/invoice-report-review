@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { AlertCircle, BarChart3, CheckCircle2, ChevronRight, Clock3, Database, FileUp, Loader2, Search, XCircle } from 'lucide-react';
+import { AlertCircle, BarChart3, CheckCircle2, ChevronRight, Clock3, Database, Download, FileUp, Loader2, Search, XCircle } from 'lucide-react';
 import { readReport } from '@/lib/workbook';
 import { normalizeAccountKey } from '@/lib/rules';
 import { parseDeliveryDate } from '@/lib/drivers';
+import { baseKeyOf, collapseArchiveLines } from '@/lib/archiveKeys';
 import { supabase } from '@/lib/supabase';
 import { Modal } from '@/components/ui/Modal';
+import { DriverDetailModal } from '@/components/DriverDetailModal';
+import { exportDriverTable } from '@/lib/driverExport';
 import { DriverStar } from '@/components/DriverStar';
-import { isCompletedMonth } from '@/lib/driverAwards';
+import { isCompletedMonth, monthLabel } from '@/lib/driverAwards';
 
 type ArchiveEvent = {
   event_key: string; invoice_no: string; account_no: string; customer_name: string;
@@ -56,8 +59,8 @@ function dateInJohannesburgDaysAgo(days: number) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-async function makeEventKey(row: Omit<ArchiveEvent, 'event_key' | 'outcome'>) {
-  const stable = [row.invoice_no, row.account_no, row.delivery_date, row.document_id, row.driver_name, row.vehicle, row.details].join('|');
+async function makeEventKey(row: Omit<ArchiveEvent, 'event_key' | 'outcome'>, keySuffix = '') {
+  const stable = baseKeyOf(row) + keySuffix;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(stable));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
@@ -70,6 +73,8 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
   const [driverStats, setDriverStats] = useState<DriverStats[]>(initialDriverCache?.stats ?? []);
   const [monthlyDriverStats, setMonthlyDriverStats] = useState<MonthlyDriverStats[]>(initialDriverCache?.monthly ?? []);
   const [driverQuery, setDriverQuery] = useState('');
+  const [period, setPeriod] = useState<string>('all');
+  const [detailDriver, setDetailDriver] = useState<string | null>(null);
   const [driverLoading, setDriverLoading] = useState(false);
   const [driverLoadError, setDriverLoadError] = useState('');
   const [driverLoadedFor, setDriverLoadedFor] = useState<string | null>(initialDriverCache ? '0:0' : null);
@@ -162,12 +167,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
     })).sort((a, b) => b.deliveries - a.deliveries || a.name.localeCompare(b.name));
   }, [driverStats]);
 
-  const visibleDriverStats = useMemo(() => {
-    const q = driverQuery.trim().toLowerCase();
-    return driverRows.filter((driver) => !q || driver.name.toLowerCase().includes(q));
-  }, [driverRows, driverQuery]);
-
-  const monthlyDriverRows = useMemo(() => monthlyDriverStats.map((driver) => ({
+  const monthlyAll = useMemo(() => monthlyDriverStats.map((driver) => ({
     month: driver.month_start,
     name: driver.driver_name,
     deliveries: Number(driver.delivery_records),
@@ -177,7 +177,20 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
     unconfirmed: Number(driver.unconfirmed),
     boxes: Number(driver.boxes_delivered ?? 0),
     rate: Number(driver.delivered) + Number(driver.failed) ? Number(driver.delivered) / (Number(driver.delivered) + Number(driver.failed)) : null,
-  })).filter((driver) => !driverQuery.trim() || driver.name.toLowerCase().includes(driverQuery.trim().toLowerCase())), [monthlyDriverStats, driverQuery]);
+  })), [monthlyDriverStats]);
+
+  const monthlyDriverRows = useMemo(() => monthlyAll.filter((driver) => !driverQuery.trim() || driver.name.toLowerCase().includes(driverQuery.trim().toLowerCase())), [monthlyAll, driverQuery]);
+
+  const monthOptions = useMemo(() => [...new Set(monthlyAll.map((row) => row.month))].sort().reverse(), [monthlyAll]);
+  // The rows for the chosen period (all time, or one month), before the name search is applied.
+  const periodBase = useMemo(() => period === 'all' ? driverRows : monthlyAll.filter((row) => row.month === period).sort((a, b) => b.deliveries - a.deliveries || a.name.localeCompare(b.name)), [period, driverRows, monthlyAll]);
+
+  const visibleDriverStats = useMemo(() => {
+    const q = driverQuery.trim().toLowerCase();
+    return periodBase.filter((driver) => !q || driver.name.toLowerCase().includes(q));
+  }, [periodBase, driverQuery]);
+
+  const periodLabel = period === 'all' ? 'All time' : monthLabel(period);
 
   const monthlyGroups = useMemo(() => {
     const groups = new Map<string, typeof monthlyDriverRows>();
@@ -198,7 +211,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
       const skippedToday = datedRows.filter((x) => x.date === today).length;
       const historicalRows = datedRows.filter((x) => x.date && x.date < today);
       if (!historicalRows.length) throw new Error('No historical rows found. Rows dated today are not imported; nothing was saved.');
-      const unique = new Map<string, ArchiveWrite>();
+      const collected: ArchiveWrite[] = [];
       for (const { row, date } of historicalRows) {
         if (!date) continue;
         const invoice = str(row['Invoice No']).toUpperCase();
@@ -213,14 +226,14 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
           weight: Number.parseFloat(str(row['Weight']).replace(/[^0-9.-]/g, '')) || null,
           quantity: Number.parseInt(str(row['Invoice Qty']), 10) || null, details,
         };
-        unique.set([invoice, account, date, base.document_id, base.driver_name, base.vehicle, details].join('|'), base);
+        collected.push(base);
       }
-      const prepared = [...unique.values()];
+      const prepared = collapseArchiveLines(collected);
       if (!prepared.length) throw new Error('No invoice numbers were found in this report. Nothing was imported.');
       const payload: ArchiveUpsert[] = [];
       for (let i = 0; i < prepared.length; i += 1) {
-        const row = prepared[i];
-        payload.push({ ...row, event_key: await makeEventKey(row) });
+        const { row, keySuffix } = prepared[i];
+        payload.push({ ...row, event_key: await makeEventKey(row, keySuffix) });
       }
       const chunks = Array.from({ length: Math.ceil(payload.length / 400) }, (_, i) => payload.slice(i * 400, (i + 1) * 400));
       for (let i = 0; i < chunks.length; i += 1) {
@@ -282,6 +295,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
         <div className="flex items-center gap-2 text-xs text-ink-3"><span>Latest: {latest.delivery_date} · {latest.outcome === 'delivered' ? 'Delivered' : latest.outcome === 'failed' ? 'Failed' : 'Unconfirmed'}</span><ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5"/></div>
       </button>;
     })}</div>
+    {detailDriver && monthOptions.length > 0 && <DriverDetailModal driver={detailDriver} months={monthOptions} initialMonth={period !== 'all' ? period : monthOptions[0]} onClose={() => setDetailDriver(null)} />}
     {selectedInvoice && (() => {
       const first = selectedInvoice[0];
       const delivered = selectedInvoice.filter((event) => event.outcome === 'delivered').length;
@@ -320,16 +334,21 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
     {!loading && !loadError && !grouped.length && <div className="rounded-xl border border-dashed border-line-strong bg-surface p-10 text-center text-sm text-ink-3"><Clock3 className="mx-auto mb-3 h-6 w-6"/>{query ? 'No matching invoices found in archived history.' : 'No invoice history yet. Import a separate report; any date range is accepted, and today’s rows are skipped.'}</div>}
     </> : <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-5 md:p-6">
-        <div><h3 className="text-lg font-semibold">Driver analytics</h3><p className="mt-1 text-sm text-ink-2">Totals across all archived delivery records, grouped by driver.</p></div>
+        <div><h3 className="text-lg font-semibold">Driver analytics</h3><p className="mt-1 text-sm text-ink-2">{period === 'all' ? 'Totals across all archived delivery records, grouped by driver.' : `Delivery records for ${periodLabel}, grouped by driver.`} Click a driver for the day-by-day detail.</p></div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:flex-nowrap">
           <label className="relative block min-w-[180px] flex-1 sm:max-w-xs"><Search className="absolute left-3 top-3 h-4 w-4 text-ink-3"/><input className="field pl-10" value={driverQuery} onChange={(event) => setDriverQuery(event.target.value)} placeholder="Find a driver" aria-label="Find a driver"/></label>
+          <select value={period} onChange={(event) => setPeriod(event.target.value)} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm" aria-label="Period">
+            <option value="all">All time</option>
+            {monthOptions.map((month) => <option key={month} value={month}>{monthLabel(month)}</option>)}
+          </select>
+          <button type="button" onClick={() => exportDriverTable(visibleDriverStats, periodLabel, `driver-analytics-${period === 'all' ? 'all-time' : period.slice(0, 7)}.xlsx`)} disabled={!visibleDriverStats.length} className="btn-secondary h-10"><Download className="h-4 w-4"/>Export</button>
           <button type="button" onClick={() => setDriverRefreshToken((token) => token + 1)} disabled={driverLoading} className="btn-secondary h-10">{driverLoading ? <Loader2 className="h-4 w-4 animate-spin"/> : <Database className="h-4 w-4"/>}Refresh</button>
         </div>
       </div>
       {driverLoadError && <div role="alert" className="m-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">{driverLoadError}</div>}
       {driverLoading ? <div className="flex items-center gap-2 p-8 text-sm text-ink-2"><Loader2 className="h-4 w-4 animate-spin"/>Loading driver summary…</div> : !driverLoadError && !driverStats.length ? <div className="p-10 text-center text-sm text-ink-3"><Database className="mx-auto mb-3 h-6 w-6"/>Import invoice history to see driver analytics.</div> : !driverLoadError && <>
         {(() => {
-          const totals = driverRows.reduce((sum, driver) => ({
+          const totals = periodBase.reduce((sum, driver) => ({
             deliveries: sum.deliveries + driver.deliveries,
             invoices: sum.invoices + driver.invoices,
             delivered: sum.delivered + driver.delivered,
@@ -341,7 +360,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
           const rate = confirmed ? Math.round((totals.delivered / confirmed) * 100) : null;
           return <div className="grid grid-cols-2 gap-3 p-5 md:grid-cols-5 md:p-6">
             <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Delivery records</p><p className="mt-1 text-2xl font-semibold">{totals.deliveries.toLocaleString()}</p></div>
-            <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Drivers</p><p className="mt-1 text-2xl font-semibold">{driverRows.length.toLocaleString()}</p></div>
+            <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Drivers</p><p className="mt-1 text-2xl font-semibold">{periodBase.length.toLocaleString()}</p></div>
             <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Delivered</p><p className="mt-1 text-2xl font-semibold text-emerald-700 dark:text-emerald-300">{totals.delivered.toLocaleString()}</p></div>
             <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Boxes delivered</p><p className="mt-1 text-2xl font-semibold">{totals.boxes.toLocaleString()}</p></div>
             <div className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-ink-3">Confirmed delivery rate</p><p className="mt-1 text-2xl font-semibold">{rate == null ? '—' : `${rate}%`}</p><p className="mt-1 text-xs text-ink-3">{totals.failed.toLocaleString()} failed · {totals.unconfirmed.toLocaleString()} unconfirmed</p></div>
@@ -384,7 +403,7 @@ export function InvoiceHistoryView({ notify, isAdmin, onArchiveChanged }: { noti
               <th className="px-5 py-3 font-medium">Driver</th><th className="px-4 py-3 text-right font-medium">Records</th><th className="px-4 py-3 text-right font-medium">Invoices</th><th className="px-4 py-3 text-right font-medium">Delivered</th><th className="px-4 py-3 text-right font-medium">Boxes</th><th className="px-4 py-3 text-right font-medium">Failed</th><th className="px-4 py-3 text-right font-medium">Unconfirmed</th><th className="px-5 py-3 text-right font-medium">Confirmed rate</th>
             </tr></thead>
             <tbody>{visibleDriverStats.map((driver) => <tr key={driver.name} className="border-t border-line hover:bg-surface-2/50">
-              <th scope="row" className="px-5 py-3 text-left font-medium">{driver.name}</th><td className="px-4 py-3 text-right tabular-nums">{driver.deliveries.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.invoices.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-emerald-700 dark:text-emerald-300">{driver.delivered.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.boxes.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-red-700 dark:text-red-300">{driver.failed.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.unconfirmed.toLocaleString()}</td><td className="px-5 py-3 text-right font-medium tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td>
+              <th scope="row" className="px-5 py-3 text-left font-medium">{driver.name === 'Driver unavailable' ? driver.name : <button type="button" onClick={() => setDetailDriver(driver.name)} className="text-left font-medium underline-offset-2 hover:underline">{driver.name}</button>}</th><td className="px-4 py-3 text-right tabular-nums">{driver.deliveries.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.invoices.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-emerald-700 dark:text-emerald-300">{driver.delivered.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.boxes.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums text-red-700 dark:text-red-300">{driver.failed.toLocaleString()}</td><td className="px-4 py-3 text-right tabular-nums">{driver.unconfirmed.toLocaleString()}</td><td className="px-5 py-3 text-right font-medium tabular-nums">{driver.rate == null ? '—' : `${Math.round(driver.rate * 100)}%`}</td>
             </tr>)}</tbody>
           </table>
           {!visibleDriverStats.length && <p className="p-8 text-center text-sm text-ink-3">No drivers match “{driverQuery}”.</p>}

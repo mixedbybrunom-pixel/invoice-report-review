@@ -1,6 +1,6 @@
 # Invoice Report Review
 
-Version 1.25.0
+Version 1.26.0
 
 Hosted on Cloudflare Workers. Every commit to the main branch is built and deployed automatically.
 
@@ -52,6 +52,12 @@ Then start the app and check the review flow:
 3. Change a row in the report and upload the edited report; it should have a separate review state.
 4. Sign in from another authorized browser profile and confirm the saved resolution is shared.
 
+
+## What's new in 1.26.0
+
+- **Review marks now survive reloads.** Marks ("territory correct", "weight confirmed" and so on) are saved against the invoice (document id + invoice number + account) and shared by every load of a report covering the same dates, instead of against a fingerprint of the whole file and the row position. Marks saved by the old method are moved across automatically the first time that exact file is opened again. Run no database change for this.
+- **Driver analytics:** a month filter (the table, totals and Excel export follow it), an **Export** button, and a **driver detail** view (click a driver) with days worked, delivered invoices, boxes, failed deliveries and the failed invoices for a month.
+- **Import:** lines that share an invoice, date, driver and vehicle but differ in weight or quantity are now both kept. Existing rows are not duplicated.
 
 ## What's new in 1.25.0
 

@@ -6,7 +6,8 @@ import { fetchMasterFromServer, EMPTY_MASTER, masterAccountCount, collectUnknown
 import { exportRecords, readReport } from '@/lib/workbook';
 import { validateRows } from '@/lib/validate';
 import { loadColorTheme, loadTheme, saveColorTheme, saveTheme, type ColorTheme } from '@/lib/storage';
-import { fetchResolutionEvents, fetchResolutions, saveResolutions } from '@/lib/resolutionStore';
+import { fetchResolutionEvents, fetchResolutions, moveLegacyResolutions, saveResolutions, type LegacyMove } from '@/lib/resolutionStore';
+import { buildRecordKeys, scopeIdFor } from '@/lib/recordKeys';
 import { MASTER_POLL_INTERVAL_MS } from '@/lib/rules';
 import type { MasterData, RawRow, Resolution, ResolutionEvent, ValidatedRecord } from '@/lib/types';
 import { Sidebar } from '@/components/Sidebar';
@@ -52,7 +53,9 @@ export default function App() {
   const [uploadKey, setUploadKey] = useState('');
   const master = sessionMaster ?? serverMaster;
 
-  const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
+  // Marks are stored by stable invoice key (see recordKeys.ts). `legacyResolutions` holds marks saved by the old per-file id until they are moved.
+  const [storedResolutions, setStoredResolutions] = useState<Record<string, Resolution>>({});
+  const [legacyResolutions, setLegacyResolutions] = useState<Record<string, Resolution>>({});
   const [resolutionEvents, setResolutionEvents] = useState<ResolutionEvent[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
@@ -98,6 +101,17 @@ export default function App() {
     () => (rows ? validateRows(rows, master) : []),
     [rows, master],
   );
+
+  const recordKeys = useMemo(() => buildRecordKeys(records), [records]);
+  const scopeId = useMemo(() => (reportId ? scopeIdFor(dateRange) : null), [reportId, dateRange]);
+  const resolutions = useMemo(() => {
+    const byRow: Record<string, Resolution> = {};
+    for (const [key, value] of Object.entries(storedResolutions)) {
+      const id = recordKeys.idOfKey.get(key);
+      if (id !== undefined) byRow[id] = value;
+    }
+    return byRow;
+  }, [storedResolutions, recordKeys]);
 
   const reportDays = useMemo(
     () => (rows ? buildDriverDays(rows, singleDayFromRange(dateRange)).days : []),
@@ -153,7 +167,8 @@ export default function App() {
 
   useEffect(() => {
     if (!session) {
-      setResolutions({});
+      setStoredResolutions({});
+      setLegacyResolutions({});
       setMembershipChecked(false);
       setIsMember(false);
       return;
@@ -207,36 +222,76 @@ export default function App() {
   useEffect(() => { setLiveFeed([]); }, [reportId]);
 
   useEffect(() => {
-    if (!reportId || !session || !isMember) {
-      setResolutions({});
+    if (!reportId || !scopeId || !session || !isMember) {
+      setStoredResolutions({});
+      setLegacyResolutions({});
       setResolutionEvents([]);
       return;
     }
     let active = true;
     setActivityLoading(true);
-    Promise.all([fetchResolutions(reportId), fetchResolutionEvents(reportId)])
-      .then(([data, events]) => { if (active) { setResolutions(data); setResolutionEvents(events); } })
+    Promise.all([fetchResolutions(scopeId), fetchResolutionEvents(scopeId), fetchResolutions(reportId), fetchResolutionEvents(reportId)])
+      .then(([data, events, legacy, legacyEvents]) => {
+        if (!active) return;
+        setStoredResolutions(data);
+        setLegacyResolutions(legacy);
+        setResolutionEvents([...events, ...legacyEvents].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt)));
+      })
       .catch(() => { if (active) notify('Could not load saved reviews. Check your connection and reload.', 'error'); })
       .finally(() => { if (active) setActivityLoading(false); });
     return () => { active = false; };
-  }, [reportId, session, isMember]);
+  }, [reportId, scopeId, session, isMember]);
+
+  // Move marks saved by the old per-file id onto stable invoice keys, once, so they survive future reloads.
+  useEffect(() => {
+    if (!reportId || !scopeId || !records.length || !Object.keys(legacyResolutions).length) return;
+    const moves: LegacyMove[] = [];
+    for (const record of records) {
+      const legacy = legacyResolutions[String(record.id)];
+      const newKey = recordKeys.keyOfId.get(String(record.id));
+      if (legacy && newKey) moves.push({ legacyKey: String(record.id), newKey, invoiceNo: record.invoiceNo, resolution: legacy });
+    }
+    if (!moves.length) return;
+    let active = true;
+    moveLegacyResolutions(reportId, scopeId, moves)
+      .then(() => {
+        if (!active) return;
+        setStoredResolutions((previous) => {
+          const next = { ...previous };
+          for (const move of moves) if (!next[move.newKey]) next[move.newKey] = move.resolution;
+          return next;
+        });
+        setLegacyResolutions({});
+      })
+      .catch(() => {
+        // Could not move them now. Show them anyway so nothing looks lost; the move retries on the next load.
+        if (!active) return;
+        setStoredResolutions((previous) => {
+          const next = { ...previous };
+          for (const move of moves) if (!next[move.newKey]) next[move.newKey] = move.resolution;
+          return next;
+        });
+      });
+    return () => { active = false; };
+  }, [reportId, scopeId, records, recordKeys, legacyResolutions]);
 
   useEffect(() => {
-    if (!reportId || !session || !isMember || activityLoading) return;
+    if (!scopeId || !session || !isMember || activityLoading) return;
     const channel = supabase
-      .channel(`invoice-review-${reportId}`)
+      .channel(`invoice-review-${scopeId}`)
       .on('postgres_changes', {
         event: 'INSERT',
         schema: 'public',
         table: 'invoice_resolution_events',
-        filter: `report_id=eq.${reportId}`,
+        filter: `report_id=eq.${scopeId}`,
       }, ({ new: row }) => {
         const event = row as {
           id: number; report_id: string; record_id: string; invoice_no: string;
           action: 'resolved' | 'reopened'; reason: string; note: string;
           actor_email: string; occurred_at: string;
         };
-        const record = records.find((candidate) => String(candidate.id) === event.record_id);
+        const recordRow = recordKeys.idOfKey.get(event.record_id);
+        const record = recordRow === undefined ? undefined : records.find((candidate) => String(candidate.id) === recordRow);
         const incoming: ResolutionEvent = {
           id: event.id,
           recordId: event.record_id,
@@ -252,7 +307,7 @@ export default function App() {
           if (withoutOptimisticCopy.some((item) => item.id === incoming.id)) return withoutOptimisticCopy;
           return [incoming, ...withoutOptimisticCopy].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
         });
-        setResolutions((previous) => {
+        setStoredResolutions((previous) => {
           const next = { ...previous };
           if (incoming.action === 'reopened') delete next[incoming.recordId];
           else next[incoming.recordId] = {
@@ -277,7 +332,7 @@ export default function App() {
       })
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
-  }, [reportId, session, isMember, activityLoading, records]);
+  }, [scopeId, session, isMember, activityLoading, records, recordKeys]);
 
   const handleFile = async (file: File) => {
     setIsReading(true);
@@ -363,13 +418,14 @@ export default function App() {
   };
 
   const setResolution = async (recordsToUpdate: ValidatedRecord[], status: Resolution['status'] | null, reason = '', note = '') => {
-    if (!reportId) return false;
+    if (!scopeId) return false;
     const uniqueRecords = [...new Map(recordsToUpdate.map((record) => [record.id, record])).values()];
     if (uniqueRecords.length === 0) return true;
-    const keys = uniqueRecords.map((record) => String(record.id));
+    const stableKey = (record: ValidatedRecord) => recordKeys.keyOfId.get(String(record.id)) ?? String(record.id);
+    const keys = uniqueRecords.map(stableKey);
     try {
-      await saveResolutions(reportId, uniqueRecords.map((record) => ({ recordId: String(record.id), invoiceNo: record.invoiceNo })), status, reason, note, session?.user.email ?? 'Unknown reviewer');
-      setResolutions((prev) => {
+      await saveResolutions(scopeId, uniqueRecords.map((record) => ({ recordId: stableKey(record), invoiceNo: record.invoiceNo })), status, reason, note, session?.user.email ?? 'Unknown reviewer');
+      setStoredResolutions((prev) => {
         const next = { ...prev };
         for (const key of keys) {
           if (status === null) delete next[key];
@@ -379,7 +435,7 @@ export default function App() {
       });
       const changedAt = new Date().toISOString();
       setResolutionEvents((prev) => [
-        ...uniqueRecords.map((record, index) => ({ id: Date.now() + index, recordId: String(record.id), invoiceNo: record.invoiceNo, action: status === null ? 'reopened' as const : 'resolved' as const, reason: status === null ? '' : reason, note: status === null ? '' : note, actorEmail: session?.user.email ?? 'Unknown reviewer', occurredAt: changedAt })),
+        ...uniqueRecords.map((record, index) => ({ id: Date.now() + index, recordId: stableKey(record), invoiceNo: record.invoiceNo, action: status === null ? 'reopened' as const : 'resolved' as const, reason: status === null ? '' : reason, note: status === null ? '' : note, actorEmail: session?.user.email ?? 'Unknown reviewer', occurredAt: changedAt })),
         ...prev,
       ]);
       return true;
