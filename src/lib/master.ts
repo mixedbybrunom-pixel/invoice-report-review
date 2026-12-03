@@ -22,7 +22,9 @@ function rekeyRecord<T>(obj: Record<string, T> | undefined): Record<string, T> {
 
 export function parseMasterPayload(payload: unknown): MasterData {
   const p = (payload ?? {}) as Record<string, unknown>;
-  const isEnvelope = !!p.territoryMap && !!p.accountInfo;
+  const isObject = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value);
+  // Any of the envelope sections marks the new format; a flat account map has none of these names.
+  const isEnvelope = isObject(p.territoryMap) || isObject(p.accountInfo);
   if (!isEnvelope) {
     return { ...EMPTY_MASTER, territory: rekeyRecord(p as Record<string, string>) };
   }

@@ -28,6 +28,8 @@ export function buildRecordKeys(records: Pick<ValidatedRecord, 'id' | 'documentI
 }
 
 /** Marks are shared by every load of a report covering the same dates. */
-export function scopeIdFor(dateRange: string): string {
-  return `v2:${dateRange.trim() || 'no-date-range'}`;
+export function scopeIdFor(dateRange: string, fileId: string): string {
+  const range = dateRange.trim();
+  // A report with no date range cannot be matched by dates, so it is scoped to that exact file instead.
+  return range ? `v2:${range}` : `v2:file:${fileId}`;
 }

@@ -46,6 +46,7 @@ export default function App() {
   const [serverMaster, setServerMaster] = useState<MasterData>(EMPTY_MASTER);
   const [sessionMaster, setSessionMaster] = useState<MasterData | null>(null);
   const [masterStatus, setMasterStatus] = useState<'loading' | 'ready' | 'offline'>('loading');
+  const [masterStale, setMasterStale] = useState(false);
   const [masterOpen, setMasterOpen] = useState(false);
   const [masterView, setMasterView] = useState<'search' | 'accounts' | 'manage'>('search');
   const [pushOpen, setPushOpen] = useState(false);
@@ -103,7 +104,11 @@ export default function App() {
   );
 
   const recordKeys = useMemo(() => buildRecordKeys(records), [records]);
-  const scopeId = useMemo(() => (reportId ? scopeIdFor(dateRange) : null), [reportId, dateRange]);
+  // The live connection reads the latest records through refs, so it is not torn down and rebuilt (missing events) whenever validation reruns.
+  const recordsRef = useRef(records);
+  const recordKeysRef = useRef(recordKeys);
+  useEffect(() => { recordsRef.current = records; recordKeysRef.current = recordKeys; }, [records, recordKeys]);
+  const scopeId = useMemo(() => (reportId ? scopeIdFor(dateRange, reportId) : null), [reportId, dateRange]);
   const resolutions = useMemo(() => {
     const byRow: Record<string, Resolution> = {};
     for (const [key, value] of Object.entries(storedResolutions)) {
@@ -207,8 +212,12 @@ export default function App() {
         if (cancelled) return;
         setServerMaster(data);
         setMasterStatus('ready');
+        setMasterStale(false);
       } catch {
-        if (!cancelled) setMasterStatus((s) => (s === 'ready' ? s : 'offline'));
+        if (cancelled) return;
+        // Keep using the last copy we loaded, but say so: checks may be out of date.
+        setMasterStale(true);
+        setMasterStatus((s) => (s === 'ready' ? s : 'offline'));
       }
     };
     load();
@@ -290,8 +299,8 @@ export default function App() {
           action: 'resolved' | 'reopened'; reason: string; note: string;
           actor_email: string; occurred_at: string;
         };
-        const recordRow = recordKeys.idOfKey.get(event.record_id);
-        const record = recordRow === undefined ? undefined : records.find((candidate) => String(candidate.id) === recordRow);
+        const recordRow = recordKeysRef.current.idOfKey.get(event.record_id);
+        const record = recordRow === undefined ? undefined : recordsRef.current.find((candidate) => String(candidate.id) === recordRow);
         const incoming: ResolutionEvent = {
           id: event.id,
           recordId: event.record_id,
@@ -332,7 +341,7 @@ export default function App() {
       })
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
-  }, [scopeId, session, isMember, activityLoading, records, recordKeys]);
+  }, [scopeId, session, isMember, activityLoading]);
 
   const handleFile = async (file: File) => {
     setIsReading(true);
@@ -424,7 +433,8 @@ export default function App() {
     const stableKey = (record: ValidatedRecord) => recordKeys.keyOfId.get(String(record.id)) ?? String(record.id);
     const keys = uniqueRecords.map(stableKey);
     try {
-      await saveResolutions(scopeId, uniqueRecords.map((record) => ({ recordId: stableKey(record), invoiceNo: record.invoiceNo })), status, reason, note, session?.user.email ?? 'Unknown reviewer');
+      const eventsLogged = await saveResolutions(scopeId, uniqueRecords.map((record) => ({ recordId: stableKey(record), invoiceNo: record.invoiceNo })), status, reason, note, session?.user.email ?? 'Unknown reviewer');
+      if (!eventsLogged) notify('Saved, but the activity log entry could not be recorded.', 'error', 'Your review is saved. Only the history line is missing.');
       setStoredResolutions((prev) => {
         const next = { ...prev };
         for (const key of keys) {
@@ -575,6 +585,13 @@ export default function App() {
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:p-6">
+          {!sessionMaster && (masterStatus === 'offline' || (masterStatus === 'ready' && masterStale)) && (view === 'invoices' || view === 'drivers') && (
+            <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              {masterStatus === 'offline'
+                ? 'The master file could not be loaded. Territory and unknown-account checks are not running, so a clean result is not a full check. Reload to try again, or use a master file for this session.'
+                : 'The master file could not be refreshed. Checks are using the last copy that loaded, which may be out of date.'}
+            </div>
+          )}
           {(view === 'history' || view === 'drivers') && (
             <DriverOfTheMonth award={archive.award} isAdmin={isAdmin} stale={archive.stale} lastDate={archive.lastDate} onOpenHistory={view === 'drivers' ? () => setView('history') : undefined} />
           )}

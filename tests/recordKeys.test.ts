@@ -18,6 +18,10 @@ test('identical lines get separate numbered keys and map back', () => {
 });
 
 test('the scope is the report date range', () => {
-  assert.equal(scopeIdFor(' 30-11-2026 to 01-12-2026 '), 'v2:30-11-2026 to 01-12-2026');
-  assert.equal(scopeIdFor(''), 'v2:no-date-range');
+  assert.equal(scopeIdFor(' 30-11-2026 to 01-12-2026 ', 'abc'), 'v2:30-11-2026 to 01-12-2026');
+});
+
+test('a report without dates is scoped to its own file', () => {
+  assert.equal(scopeIdFor('', 'abc'), 'v2:file:abc');
+  assert.notEqual(scopeIdFor('', 'abc'), scopeIdFor('', 'def'));
 });

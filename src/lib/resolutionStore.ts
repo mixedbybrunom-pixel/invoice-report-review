@@ -66,14 +66,16 @@ export async function saveResolutions(
   reason = '',
   note = '',
   actorEmail = 'Unknown reviewer',
-): Promise<void> {
+): Promise<boolean> {
+  // The mark itself is what matters. A failed activity-log write is reported to the caller instead of undoing or hiding the saved mark.
+  let eventsLogged = true;
   for (let i = 0; i < records.length; i += WRITE_CHUNK) {
     const chunk = records.slice(i, i + WRITE_CHUNK);
     if (status === null) {
       const { error } = await supabase.from('invoice_resolutions').delete().eq('report_id', reportId).in('record_id', chunk.map((row) => row.recordId));
       if (error) throw new Error(error.message);
       const { error: eventError } = await supabase.from('invoice_resolution_events').insert(chunk.map(({ recordId, invoiceNo }) => ({ report_id: reportId, record_id: recordId, invoice_no: invoiceNo, action: 'reopened', reason: '', note: '', actor_email: actorEmail })));
-      if (eventError) throw new Error(eventError.message);
+      if (eventError) eventsLogged = false;
     } else {
       const resolvedAt = new Date().toISOString();
       const { error } = await supabase.from('invoice_resolutions').upsert(
@@ -82,9 +84,10 @@ export async function saveResolutions(
       );
       if (error) throw new Error(error.message);
       const { error: eventError } = await supabase.from('invoice_resolution_events').insert(chunk.map(({ recordId, invoiceNo }) => ({ report_id: reportId, record_id: recordId, invoice_no: invoiceNo, action: 'resolved', reason, note, actor_email: actorEmail })));
-      if (eventError) throw new Error(eventError.message);
+      if (eventError) eventsLogged = false;
     }
   }
+  return eventsLogged;
 }
 
 export interface LegacyMove {

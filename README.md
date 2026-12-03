@@ -1,6 +1,6 @@
 # Invoice Report Review
 
-Version 1.26.0
+Version 1.27.0
 
 Hosted on Cloudflare Workers. Every commit to the main branch is built and deployed automatically.
 
@@ -52,6 +52,16 @@ Then start the app and check the review flow:
 3. Change a row in the report and upload the edited report; it should have a separate review state.
 4. Sign in from another authorized browser profile and confirm the saved resolution is shared.
 
+
+## What's new in 1.27.0
+
+- **Master file warnings.** If the master cannot be loaded, the review screen now says territory and unknown-account checks are not running. If a later refresh fails, it says checks are using the last loaded copy, which may be out of date.
+- **A failed activity-log write no longer hides a saved mark.** The mark is kept and you are told only the history line is missing.
+- **Reports with no date range** are scoped to their own file, so unrelated reports cannot share marks.
+- **Stricter number check.** A weight or quantity such as "12kg" or "1.2.3" is flagged as "Check weight/quantity value (not a plain number)" in Weight flags instead of being guessed.
+- The master loader accepts a payload that has only `territoryMap`. Added `.env.example`.
+- **Live updates** keep one connection per report instead of reconnecting every time validation reruns, so other reviewers' marks are not missed.
+- Edited reports: marks follow the invoice (document id + invoice number + account) and the report's date range, so editing a row or re-exporting no longer starts a new review.
 
 ## What's new in 1.26.0
 

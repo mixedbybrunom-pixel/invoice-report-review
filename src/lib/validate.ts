@@ -94,6 +94,13 @@ function dropshipInfo(markedAccount: boolean, textSaysDropship: boolean): { drop
   return { dropship: false, dropshipSource: null };
 }
 
+/** True for an empty cell or a plain number such as 12, 12.5 or 1,250.5. Text like "12kg" or "1.2.3" is not plain. */
+export function isPlainNumber(raw: string, integerOnly = false): boolean {
+  const value = raw.trim().replace(/,/g, '');
+  if (value === '') return true;
+  return (integerOnly ? /^-?\d+$/ : /^-?\d+(\.\d+)?$/).test(value);
+}
+
 export function validateRows(rows: RawRow[], master: MasterData): ValidatedRecord[] {
   const masterLoaded = Object.keys(master.territory).length > 0;
   const hasDriverData = Object.keys(master.driverMap).length > 0;
@@ -176,8 +183,11 @@ export function validateRows(rows: RawRow[], master: MasterData): ValidatedRecor
     if (!p) return;
 
     const { invoice, account, driver, territory, address, documentId } = p;
-    const weight = parseFloat(text(row['Weight']).replace(/[^0-9.-]/g, '')) || 0;
-    const qty = parseInt(text(row['Invoice Qty']), 10) || 0;
+    const rawWeight = text(row['Weight']);
+    const rawQty = text(row['Invoice Qty']);
+    const weight = parseFloat(rawWeight.replace(/[^0-9.-]/g, '')) || 0;
+    const qty = parseInt(rawQty, 10) || 0;
+    const badNumbers = [!isPlainNumber(rawWeight) && 'weight', !isPlainNumber(rawQty, true) && 'quantity'].filter(Boolean);
     const customer = p.customer;
     const vehicle = pickFirst(row, ['Vehicle', 'Vehicle No', 'Vehicle Reg', 'Vehicle Registration', 'Reg No']);
     const details = text(row['Details']);
@@ -190,6 +200,7 @@ export function validateRows(rows: RawRow[], master: MasterData): ValidatedRecor
     let mismatchInfo: ValidatedRecord['mismatchInfo'] = null;
     let driverConfidenceInfo: ValidatedRecord['driverConfidenceInfo'] = null;
     let ambiguousTerritories: string[] = [];
+    if (badNumbers.length) add(`Check ${badNumbers.join(' and ')} value (not a plain number)`, 'checkweight', 96, true);
 
     if (INVOICE_RULES.repairs.test(invoice) || INVOICE_RULES.repairCollections.test(invoice)) {
       add('Collections for repairs', 'repairs', 10, true);
